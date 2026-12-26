@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DragBlox</title>
+<style>
+*{box-sizing:border-box;margin:0;font-family:system-ui,sans-serif}
+body{background:#eceef1;color:#1e1b2e;padding-bottom:70px}
+[hidden]{display:none!important}
+header{position:sticky;top:0;background:#2b2147;color:#fff;padding:10px;display:flex;gap:8px;align-items:center;z-index:2}
+.logo{font-weight:900;font-style:italic;font-size:20px;color:#ff7a33}
+header input{flex:1;min-width:0;margin:0}
+main{max-width:800px;margin:auto;padding:14px}
+input{width:100%;padding:10px;border:1px solid #bbb;border-radius:6px;margin:5px 0}
+button{background:#e85a12;color:#fff;border:0;border-radius:6px;padding:10px 14px;font-weight:700}
+button:disabled{background:#999}
+.box{background:#fff;border-radius:8px;padding:14px;margin-bottom:12px}
+#auth{max-width:340px;margin:60px auto;text-align:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin:10px 0}
+.card{background:#fff;border-radius:8px;padding:8px;text-align:center}
+.thumb{height:90px;border-radius:6px;font-size:44px;line-height:90px}
+.card button{width:100%;margin-top:6px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;display:flex;border-top:1px solid #ccc}
+nav button{flex:1;background:none;color:#2b2147;padding:16px 0}
+#main-game{position:fixed;inset:0;background:#000;z-index:5;display:flex;flex-direction:column;justify-content:center;align-items:center;color:#fff;gap:10px}
+canvas.world{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#main-game{touch-action:none}
+#info{position:absolute;top:10px;left:12px;z-index:1;text-shadow:0 1px 3px #000}
+#keluar{position:absolute;top:8px;right:12px}
+@media (orientation:portrait){#main-game{right:auto;bottom:auto;left:100vw;width:100vh;height:100vw;transform:rotate(90deg);transform-origin:top left}}
+.ctl{position:absolute;bottom:12px;left:16px;right:16px;display:flex;gap:14px;touch-action:none;user-select:none}
+.ctl button{font-size:24px;width:80px;height:64px;opacity:.75}
+.ctl button:last-child{margin-left:auto}
+.ctl{align-items:flex-end}
+#joy{width:120px;height:120px;border-radius:50%;background:#fff3;border:2px solid #fff8;display:grid;place-items:center;touch-action:none}
+#knob{width:52px;height:52px;border-radius:50%;background:#e85a12;pointer-events:none}
+</style>
+</head>
+<body>
+
+<section id="auth" class="box">
+  <h1 class="logo" style="font-size:36px">DragBlox</h1>
+  <input id="user" placeholder="Nama pengguna (3-20 huruf/angka)" autocomplete="username">
+  <input id="pass" type="password" placeholder="Kata sandi (min. 6)" autocomplete="current-password">
+  <button id="daftar">Daftar</button> <button id="masuk">Masuk</button>
+  <p id="pesan"></p>
+</section>
+
+<div id="app" hidden>
+  <header>
+    <span class="logo">DragBlox</span>
+    <input id="cari" placeholder="Cari map">
+    <b>🔶 <span id="saldo">0</span> JB</b>
+  </header>
+  <main id="isi"></main>
+  <nav>
+    <button data-page="home">🏠 Beranda</button>
+    <button data-page="game">🎮 Map</button>
+    <button data-page="toko">🛒 Toko</button>
+    <button data-page="avatar">🧍 Avatar</button>
+    <button data-page="teman">👥 Teman</button>
+  </nav>
+</div>
+
+<div id="main-game" hidden>
+  <b id="info"></b>
+  <canvas class="world" id="dunia" width="640" height="300"></canvas>
+  <div class="ctl"><div id="joy"><div id="knob"></div></div><button data-k="lompat">▲</button></div>
+  <button id="keluar">Keluar</button>
+</div>
+
+<script type="module">
+import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, doc, setDoc, updateDoc, getDoc, deleteDoc, collection, query, where, onSnapshot, arrayUnion, increment, serverTimestamp, Timestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+// Config Firebase proyek drag-blox
+const firebaseConfig = {
+  apiKey: "AIzaSyDupp9Lamn1yuwJjx3_4JmrMwLlYtdo8yE",
+  authDomain: "drag-blox.firebaseapp.com",
+  projectId: "drag-blox",
+  storageBucket: "drag-blox.firebasestorage.app",
+  messagingSenderId: "1043108057249",
+  appId: "1:1043108057249:web:4b2c22219f17f177e560e0",
+  measurementId: "G-NZNBR8W0VF"
+};
+const app = initializeApp(firebaseConfig), auth = getAuth(app), db = getFirestore(app);
+
+// Harga harus sama dengan firestore.rules
+const ITEM = {
+  topi:{nama:"Topi Sulap",ikon:"🎩",jenis:"topi",harga:50},
+  mahkota:{nama:"Mahkota",ikon:"👑",jenis:"topi",harga:200},
+  kacamata:{nama:"Kacamata Hitam",ikon:"🕶️",jenis:"wajah",harga:40},
+  api:{nama:"Baju Api",ikon:"🔥",jenis:"baju",harga:80,warna:"#e8431a"},
+  zamrud:{nama:"Baju Zamrud",ikon:"💚",jenis:"baju",harga:80,warna:"#12a46b"}
+};
+const MAP = [
+  {nama:"Obby Pelangi",ikon:"🌈",langit:"#aee2ff",tanah:"#e0479e",lebar:100,jarak:60,naik:35},
+  {nama:"Gunung Lava",ikon:"🌋",langit:"#3b1220",tanah:"#ff7a33",lebar:80,jarak:80,naik:45},
+  {nama:"Pulau Langit",ikon:"☁️",langit:"#6db7f0",tanah:"#ffffff",lebar:65,jarak:95,naik:40},
+  {nama:"Kota Neon",ikon:"🏙️",langit:"#171236",tanah:"#31e1c4",lebar:55,jarak:105,naik:50}
+];
+
+const $ = id => document.getElementById(id);
+let ref, data, halaman = "home", stop, stopT, me, teman = [];
+
+async function akun(fn) {
+  const u = $("user").value.trim().toLowerCase(), p = $("pass").value;
+  if (!/^[a-z0-9_]{3,20}$/.test(u)) return $("pesan").textContent = "Nama hanya huruf, angka, _ (3-20).";
+  try { await fn(auth, u + "@dragblox.app", p); }
+  catch (e) { $("pesan").textContent = "Gagal: " + e.code; }
+}
+$("daftar").onclick = () => akun(createUserWithEmailAndPassword);
+$("masuk").onclick = () => akun(signInWithEmailAndPassword);
+
+onAuthStateChanged(auth, user => {
+  stop?.(); stopT?.(); data = null; teman = [];
+  $("auth").hidden = !!user; $("app").hidden = !user;
+  if (!user) return;
+  ref = doc(db, "users", user.uid);
+  me = user.email.split("@")[0];
+  setDoc(doc(db, "profiles", me), { username: me }).catch(e => alert("Profil: " + e.code));
+  stopT = onSnapshot(query(collection(db, "teman"), where("anggota", "array-contains", me)),
+    s => { teman = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); },
+    e => alert("Teman: " + e.code));
+  stop = onSnapshot(ref, s => {
+    if (!s.exists()) return setDoc(ref, {
+      username: user.email.split("@")[0], jusbux: 100, inv: [], last: "",
+      equipped: {}, lastBonus: Timestamp.fromMillis(0)
+    });
+    data = s.data(); render();
+  }, e => alert("Database: " + e.code));
+});
+
+const gl = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+gl.setSize(200, 260, false);
+const adegan = new THREE.Scene(), kam = new THREE.OrthographicCamera(-20, 20, 52, 0, 1, 200);
+kam.position.z = 100;
+const matahari = new THREE.DirectionalLight(0xffffff, 2);
+matahari.position.set(-1, 1, 1.5);
+adegan.add(new THREE.AmbientLight(0xffffff, 1.5), matahari);
+
+function benda(induk, geo, warna, x, y, z = 0) {
+  const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: warna }));
+  m.position.set(x, y, z); induk.add(m); return m;
+}
+const kotak = (g, w, h, d, ...p) => benda(g, new THREE.BoxGeometry(w, h, d), ...p);
+const tabung = (g, r, h, ...p) => benda(g, new THREE.CylinderGeometry(r, r, h, 20), ...p);
+
+function buatModel(e) {
+  const g = new THREE.Group(), baju = ITEM[e.baju]?.warna || "#3566d6";
+  kotak(g, 14, 14, 7, baju, 0, 19);
+  kotak(g, 11, 11, 11, "#f2c14e", 0, 32);
+  for (const sx of [-2.5, 2.5]) kotak(g, 1.5, 2.5, 1, "#222", sx, 33, 5.6);
+  kotak(g, 5, 1, 1, "#222", 0, 29.5, 5.6);
+  const anggota = [[-3.5,12,"#2b2147",6],[3.5,12,"#2b2147",6],[-9.7,25,baju,5],[9.7,25,baju,5]].map(([x,y,warna,w]) => {
+    const p = new THREE.Group(); p.position.set(x, y, 0);
+    kotak(p, w, 12, 6, warna, 0, -6); g.add(p); return p;
+  });
+  if (e.topi === "topi") { tabung(g, 8, 1, "#1b1b1b", 0, 38); tabung(g, 5, 9, "#1b1b1b", 0, 43); }
+  if (e.topi === "mahkota") {
+    tabung(g, 6, 4, "#ffc928", 0, 39.5);
+    for (let i = 0; i < 6; i++) benda(g, new THREE.ConeGeometry(1.6, 4, 8), "#ffc928", Math.sin(i*1.047)*4.5, 43.5, Math.cos(i*1.047)*4.5);
+  }
+  if (e.wajah === "kacamata") {
+    for (const sx of [-2.7, 2.7]) kotak(g, 4, 3, 1, "#111", sx, 33, 6.2);
+    kotak(g, 2, .8, 1, "#111", 0, 33.8, 6.2);
+  }
+  return { g, anggota };
+}
+
+let model, kunci;
+function pose(putar, jalan = 0) {
+  const k = JSON.stringify(data.equipped);
+  if (k !== kunci) {
+    if (model) adegan.remove(model.g);
+    model = buatModel(data.equipped); adegan.add(model.g); kunci = k;
+  }
+  model.g.rotation.y = putar;
+  model.anggota.forEach((p, i) => p.rotation.x = (i === 0 || i === 3 ? 1 : -1) * jalan);
+  gl.render(adegan, kam);
+  return gl.domElement;
+}
+
+function putarAvatar(t) {
+  const cv = $("av");
+  if (cv && data && $("main-game").hidden) {
+    const c = cv.getContext("2d");
+    c.clearRect(0, 0, 200, 260);
+    c.drawImage(pose(t / 900), 0, 0);
+  }
+  requestAnimationFrame(putarAvatar);
+}
+
+const kartuMap = q => MAP.map((m,i) => m.nama.toLowerCase().includes(q) ? `
+  <div class="card"><div class="thumb" style="background:${m.langit}">${m.ikon}</div>
+  <b>${m.nama}</b><button data-main="${i}">Mainkan</button></div>` : "").join("");
+
+function render() {
+  if (!data) return;
+  $("saldo").textContent = data.jusbux;
+  const q = $("cari").value.toLowerCase(), isi = $("isi");
+  if (halaman === "home") isi.innerHTML = `
+    <div class="box"><h2>Halo, ${data.username}!</h2><br>
+    <button data-bonus>Ambil bonus harian +25 JB</button></div>
+    <h3>Rekomendasi map</h3><div class="grid">${kartuMap(q)}</div>`;
+  if (halaman === "game") isi.innerHTML = `<h3>Semua map</h3><div class="grid">${kartuMap(q)}</div>`;
+  if (halaman === "toko") isi.innerHTML = `<h3>Toko item</h3><div class="grid">${Object.entries(ITEM).map(([id,it]) => {
+    const punya = data.inv.includes(id);
+    return `<div class="card"><div class="thumb">${it.ikon}</div><b>${it.nama}</b>
+      <button data-beli="${id}" ${punya || data.jusbux < it.harga ? "disabled" : ""}>${punya ? "Dimiliki" : it.harga + " JB"}</button></div>`;
+  }).join("")}</div>`;
+  if (halaman === "teman") {
+    const ketik = $("namaTeman")?.value || "";
+    isi.innerHTML = `<div class="box"><h3>Cari teman</h3>
+      <input id="namaTeman" placeholder="Nama pengguna teman"><button data-tambah>Tambah teman</button></div>
+      <div class="box"><h3>Daftar teman</h3>${teman.map(t => {
+        const n = t.anggota.find(a => a !== me), masuk = !t.terima && t.dari !== me;
+        return `<p style="margin:10px 0"><b>${n}</b> ${t.terima ? "" : masuk ? "(ingin berteman)" : "(menunggu)"}
+          ${masuk ? `<button data-terima="${t.id}">Terima</button>` : ""}
+          <button data-hapus="${t.id}">${t.terima ? "Hapus" : masuk ? "Tolak" : "Batal"}</button></p>`;
+      }).join("") || "<p>Belum ada teman.</p>"}</div>`;
+    $("namaTeman").value = ketik;
+  }
+  if (halaman === "avatar") {
+    isi.innerHTML = `<div class="box" style="text-align:center"><canvas id="av" width="200" height="260" style="width:180px"></canvas></div>
+    <div class="grid">${data.inv.map(id => `<div class="card"><div class="thumb">${ITEM[id].ikon}</div>
+      <button data-pakai="${id}">${data.equipped[ITEM[id].jenis] === id ? "Lepas" : "Pakai"}</button></div>`).join("") || "Belum ada item. Beli di Toko."}</div>
+    <button data-logout>Keluar akun</button>`;
+  }
+}
+$("cari").oninput = () => { if (halaman !== "home") halaman = "game"; render(); };
+
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("button"); if (!b || !data) return;
+  const d = b.dataset;
+  try {
+    if (d.page) { halaman = d.page; render(); }
+    if (d.main) mulai(MAP[d.main]);
+    if (d.beli) { b.disabled = true; await updateDoc(ref, { jusbux: increment(-ITEM[d.beli].harga), inv: arrayUnion(d.beli), last: d.beli }); }
+    if (d.pakai) {
+      const e = { ...data.equipped }, j = ITEM[d.pakai].jenis;
+      if (e[j] === d.pakai) delete e[j]; else e[j] = d.pakai;
+      await updateDoc(ref, { equipped: e });
+    }
+    if ("bonus" in d) await updateDoc(ref, { jusbux: increment(25), lastBonus: serverTimestamp() });
+    if ("tambah" in d) {
+      const u = $("namaTeman").value.trim().toLowerCase(), [a, c] = [me, u].sort(), id = a + "~" + c;
+      if (!/^[a-z0-9_]{3,20}$/.test(u) || u === me) alert("Masukkan nama teman yang benar.");
+      else if (teman.some(t => t.id === id)) alert("Sudah ada di daftar.");
+      else if (!(await getDoc(doc(db, "profiles", u))).exists()) alert("Pemain tidak ditemukan.");
+      else await setDoc(doc(db, "teman", id), { anggota: [a, c], dari: me, terima: false });
+    }
+    if (d.terima) await updateDoc(doc(db, "teman", d.terima), { terima: true });
+    if (d.hapus) await deleteDoc(doc(db, "teman", d.hapus));
+    if ("logout" in d) signOut(auth);
+  } catch (e) {
+    alert("bonus" in d ? "Bonus belum bisa diambil, coba lagi besok." : "Gagal: " + e.code);
+    render();
+  }
+});
+
+const tombol = {};
+let joy = 0, jari = null;
+const gerakX = () => joy || (tombol.kanan ? 1 : 0) - (tombol.kiri ? 1 : 0);
+function geser(e) {
+  if (e.pointerId !== jari) return;
+  const r = $("joy").getBoundingClientRect();
+  let dx = e.clientX - r.left - r.width/2, dy = e.clientY - r.top - r.height/2;
+  if (matchMedia("(orientation: portrait)").matches) [dx, dy] = [dy, -dx]; // layar diputar CSS
+  const skala = Math.min(1, 40 / (Math.hypot(dx, dy) || 1));
+  dx *= skala; dy *= skala;
+  $("knob").style.transform = `translate(${dx}px,${dy}px)`;
+  joy = Math.abs(dx) > 8 ? dx / 40 : 0;
+}
+function lepasJoy() { jari = null; joy = 0; $("knob").style.transform = ""; }
+$("joy").onpointerdown = e => { jari = e.pointerId; $("joy").setPointerCapture(jari); geser(e); };
+$("joy").onpointermove = geser;
+$("joy").onpointerup = $("joy").onpointercancel = lepasJoy;
+document.querySelectorAll("[data-k]").forEach(b => {
+  b.onpointerdown = () => tombol[b.dataset.k] = true;
+  b.onpointerup = b.onpointerleave = b.onpointercancel = () => tombol[b.dataset.k] = false;
+});
+const KEY = { ArrowLeft:"kiri", ArrowRight:"kanan", ArrowUp:"lompat" };
+onkeydown = e => { if (KEY[e.key]) tombol[KEY[e.key]] = true; };
+onkeyup = e => { if (KEY[e.key]) tombol[KEY[e.key]] = false; };
+
+let anim;
+requestAnimationFrame(putarAvatar);
+function mulai(m) {
+  const c = $("dunia").getContext("2d");
+  const lantai = Array.from({length:12}, (_,i) => ({ x: i*(m.lebar+m.jarak), y: 230-(i%3)*m.naik, w: m.lebar }));
+  let x = 20, y = 180, vy = 0, tanah = false, menang = false, lalu = performance.now(), sisa = 0;
+  $("main-game").hidden = false;
+  $("main-game").requestFullscreen?.().then(() => screen.orientation.lock("landscape")).catch(() => {});
+  let arah = 1.1;
+  $("info").textContent = m.nama + ": capai bendera!";
+  function langkah() {
+    if (menang) return;
+    x = Math.max(0, x + 4 * gerakX());
+    if (tombol.lompat && tanah) vy = -11;
+    const bawah = y + 42; vy += .5; y += vy; tanah = false;
+    for (const l of lantai)
+      if (vy >= 0 && x+24 > l.x && x < l.x+l.w && bawah <= l.y && y+42 >= l.y) { y = l.y-42; vy = 0; tanah = true; }
+    if (y > 320) { x = 20; y = 180; vy = 0; }
+    if (tanah && x+24 > lantai[11].x) { menang = true; $("info").textContent = "🏆 Kamu menang!"; }
+  }
+  function gambar(t) {
+    sisa += Math.min(t - lalu, 100); lalu = t;
+    while (sisa >= 16.6) { langkah(); sisa -= 16.6; }
+    const kamera = Math.max(0, x - 220);
+    c.fillStyle = m.langit; c.fillRect(0,0,640,300);
+    c.fillStyle = m.tanah;
+    lantai.forEach(l => c.fillRect(l.x-kamera, l.y, l.w, 16));
+    c.font = "30px serif"; c.textAlign = "center";
+    c.fillText("🚩", lantai[11].x + m.lebar/2 - kamera, lantai[11].y);
+    const gerak = gerakX();
+    if (gerak > 0) arah = 1.1; else if (gerak < 0) arah = -1.1;
+    c.drawImage(pose(arah, gerak && !menang ? Math.sin(t/100)*.7 : 0), x-kamera-8, y-10, 40, 52);
+    anim = requestAnimationFrame(gambar);
+  }
+  anim = requestAnimationFrame(gambar);
+}
+function tutup() {
+  cancelAnimationFrame(anim); $("main-game").hidden = true;
+  for (const k in tombol) tombol[k] = false;
+  lepasJoy();
+  screen.orientation?.unlock?.();
+  if (document.fullscreenElement) document.exitFullscreen();
+}
+$("keluar").onclick = tutup;
+document.onfullscreenchange = () => { if (!document.fullscreenElement && !$("main-game").hidden) tutup(); };
+</script>
+</body>
+</html>
